@@ -104,6 +104,14 @@ function aplicarPrecoPsicologico(precoAlvo) {
     }
 }
 
+function ehNossaRede(nome) {
+    if (!nome) return false;
+    const normalized = normalizarNome(nome);
+    if (normalized === "REDE DE FARMÁCIAS SÃO PAULO") return true;
+    const upper = nome.toUpperCase();
+    return upper.includes("SÃO PAULO") || upper.includes("SAO PAULO") || upper.includes("FARMAPAULO") || upper.includes("FARMA PAULO");
+}
+
 function normalizarNome(nome) {
     const regras = {
         "RAIA": "RD SAÚDE",
@@ -122,8 +130,15 @@ function normalizarNome(nome) {
         "REDE DE FARMACIAS SAO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
         "FARMÁCIAS SÃO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
         "FARMACIAS SAO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMACIA SAO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMÁCIA SÃO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
         "REDE SAO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
         "REDE SÃO PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMAPAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMA PAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMACIAS FARMAPAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMÁCIAS FARMAPAULO": "REDE DE FARMÁCIAS SÃO PAULO",
+        "FARMAPAULO LTDA": "REDE DE FARMÁCIAS SÃO PAULO",
         "PAGUE MENOS": "GRUPO PAGUE MENOS",
         "EXTRAFARMA": "GRUPO PAGUE MENOS",
         "SÃO JOÃO": "FARMÁCIAS SÃO JOÃO",
@@ -206,7 +221,6 @@ function exportarPDF() {
 
 function analisar() {
     const texto = document.getElementById('dados').value;
-    const minhaFarmacia = 'SÃO PAULO';
 
     if (!texto.trim()) { alert("Por favor, cole os dados para analisar."); return; }
 
@@ -256,26 +270,34 @@ function analisar() {
     if (grouped.length > 2 && grouped[0].count === 1) ignorados.push(grouped.shift());
     if (grouped.length > 2 && grouped[grouped.length - 1].count === 1) ignorados.push(grouped.pop());
 
+    // Ordenar todos os itens agrupados por frequência descendente e depois preço ascendente
     grouped.sort((a, b) => b.count - a.count || a.preco - b.preco);
 
-    const top3 = grouped.slice(0, 3);
+    // Filtrar a nossa própria rede para que o TOP 3 contenha APENAS CONCORRENTES
+    const concorrentesGrouped = grouped.filter(item => !ehNossaRede(item.farmacia) && !ehNossaRede(item.original));
+    const top3 = concorrentesGrouped.slice(0, 3);
+
     const topCards = document.getElementById('topCards');
     topCards.innerHTML = '';
 
-    top3.forEach((item, index) => {
-        let isFirst = index === 0;
-        let classe = isFirst ? 'rank-card first' : 'rank-card';
-        let positionText = index === 0 ? '1' : (index === 1 ? '2' : '3');
-        let precoFormatado = item.preco.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+    if (top3.length === 0) {
+        topCards.innerHTML = '<p style="color:var(--text-muted); grid-column:1/-1; text-align:center; padding:2rem;">Nenhum concorrente direto encontrado nos dados fornecidos.</p>';
+    } else {
+        top3.forEach((item, index) => {
+            let isFirst = index === 0;
+            let classe = isFirst ? 'rank-card first' : 'rank-card';
+            let positionText = index === 0 ? '1' : (index === 1 ? '2' : '3');
+            let precoFormatado = item.preco.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
 
-        topCards.innerHTML += `
-                    <div class="${classe}">
-                        <div class="badge">${positionText}</div>
-                        <div class="pharmacy-name">${item.farmacia}</div>
-                        <div class="price"><span style="font-size:1.5rem;font-weight:400;margin-right:0.2rem;">R$</span>${precoFormatado}</div>
-                        <div class="frequency">Constatado ${item.count} vez(es)</div>
-                    </div>`;
-    });
+            topCards.innerHTML += `
+                        <div class="${classe}">
+                            <div class="badge">${positionText}</div>
+                            <div class="pharmacy-name">${item.farmacia}</div>
+                            <div class="price"><span style="font-size:1.5rem;font-weight:400;margin-right:0.2rem;">R$</span>${precoFormatado}</div>
+                            <div class="frequency">Constatado ${item.count} vez(es)</div>
+                        </div>`;
+        });
+    }
 
     if (top3.length > 0) {
         let primeiroPreco = top3[0].preco;
@@ -294,6 +316,8 @@ function analisar() {
         if (historicoConsultas.length === 0 || historicoConsultas[0].item !== nomeProdutoCapturado || (tempoAtual - historicoConsultas[0].id) > 5000) {
             salvarHistorico(nomeProdutoCapturado, eanCapturado, top3, precoPsicologico);
         }
+    } else {
+        document.getElementById('suggestedPrice').innerText = "R$ 0,00";
     }
 
     let ignoredMsg = document.getElementById('ignoredMsg');
@@ -304,12 +328,12 @@ function analisar() {
         ignoredMsg.innerHTML = `<li>Todos os preços lidos foram estatisticamente válidos. Nenhuma anomalia removida.</li>`;
     }
 
-    let myStatsText = "A Farmácia São Paulo não apareceu nestes resultados (ou seus preços foram considerados extremos e filtrados pela margem de anomalias estatísticas).";
-    let regex = new RegExp(minhaFarmacia, 'i');
-    let minha = grouped.find(x => x.farmacia.match(regex) || x.original.match(regex));
+    // Desempenho da Nossa Rede (São Paulo / Farma Paulo)
+    let myStatsText = "A nossa rede (Farmácias São Paulo / Farma Paulo) não apareceu nestes resultados (ou seus preços foram considerados extremos e filtrados pela margem de anomalias estatísticas).";
+    let minha = grouped.find(x => ehNossaRede(x.farmacia) || ehNossaRede(x.original));
     if (minha) {
         let posIdx = grouped.indexOf(minha) + 1;
-        myStatsText = `A São Paulo ranqueou na <b>posição ${posIdx}</b> da lista em volumetria. Com o preço constatado de <b>R$ ${minha.preco.toFixed(2).replace('.', ',')}</b> (${minha.count} ocorrências no banco).`;
+        myStatsText = `A nossa rede (São Paulo / Farma Paulo) ranqueou na <b>posição ${posIdx}</b> da lista geral de preços em volumetria. Preço constatado de <b>R$ ${minha.preco.toFixed(2).replace('.', ',')}</b> (${minha.count} ocorrências no banco).`;
     }
     document.getElementById('myPharmacyStats').innerHTML = myStatsText;
 
