@@ -1,3 +1,11 @@
+// HTML antigo em cache com este script novo: recarrega uma única vez para buscar a página atual
+if (document.getElementById('ownRef')) {
+    sessionStorage.removeItem('sppharma_reload');
+} else if (!sessionStorage.getItem('sppharma_reload')) {
+    sessionStorage.setItem('sppharma_reload', '1');
+    location.reload();
+}
+
 // CONTROLES APP
 let isDarkMode = localStorage.getItem('sppharma_darkmode') === 'true';
 if (isDarkMode) document.body.classList.add('dark-mode');
@@ -9,13 +17,14 @@ function toggleTheme() {
 
 let historicoConsultas = JSON.parse(localStorage.getItem('sppharma_history') || '[]');
 
-function salvarHistorico(itemName, eanNum, top3Array, sugestaoValor) {
+function salvarHistorico(itemName, eanNum, top3Array, sugestaoValor, nossosArray) {
     const registro = {
         id: Date.now(),
         data: new Date().toLocaleString('pt-BR'),
         item: itemName,
         ean: eanNum,
         top3: top3Array.map(t => ({ farmacia: t.farmacia, preco: t.preco, count: t.count })),
+        nossos: nossosArray.map(n => ({ preco: n.preco, count: n.count })),
         sugestao: sugestaoValor
     };
     historicoConsultas.unshift(registro);
@@ -25,6 +34,7 @@ function salvarHistorico(itemName, eanNum, top3Array, sugestaoValor) {
 
 function abrirHistorico() {
     document.getElementById('mainHome').style.display = 'none';
+    document.body.classList.remove('com-resultado');
     document.getElementById('historyView').style.display = 'block';
     document.getElementById('btnHist').style.display = 'none';
     document.getElementById('btnHome').style.display = 'flex';
@@ -34,7 +44,8 @@ function abrirHistorico() {
 
 function fecharHistorico() {
     document.getElementById('historyView').style.display = 'none';
-    document.getElementById('mainHome').style.display = 'block';
+    document.getElementById('mainHome').style.display = '';
+    if (document.getElementById('results').style.display === 'block') document.body.classList.add('com-resultado');
     document.getElementById('btnHome').style.display = 'none';
     document.getElementById('btnHist').style.display = 'flex';
 }
@@ -42,6 +53,8 @@ function fecharHistorico() {
 function limparAnalise() {
     document.getElementById('dados').value = '';
     document.getElementById('results').style.display = 'none';
+    document.body.classList.remove('com-resultado');
+    analiseAtual = null;
     document.getElementById('btnPdf').style.display = 'none';
     document.getElementById('currentEanTag').style.display = 'none';
     document.getElementById('dados').focus();
@@ -74,18 +87,25 @@ function renderHistorico() {
             let countLabel = t.count ? ` <span style="font-size:0.75rem; display:inline-block; font-weight:600; color:var(--text-main); background:var(--glass-bg); border: 1px solid var(--glass-border); padding:0.1rem 0.5rem; border-radius:12px; margin-left:0.5rem; transform: translateY(-1px);">🔥 ${t.count}x</span>` : '';
             return `
                     <div class="history-row">
-                        <span class="history-row-pharma">${idx + 1}º ${t.farmacia}${countLabel}</span>
+                        <span class="history-row-pharma">${idx + 1}º ${escapar(t.farmacia)}${countLabel}</span>
                         <span class="history-row-price">R$ ${t.preco.toFixed(2).replace('.', ',')}</span>
                     </div>`
         }).join('');
 
+        // Consultas antigas não possuem 'nossos'
+        rows += (h.nossos || []).map((n, idx) => `
+                    <div class="history-row">
+                        <span class="history-row-pharma">★ Nosso ${idx + 1}º (${n.count}x)</span>
+                        <span class="history-row-price">R$ ${formatarPreco(n.preco)}</span>
+                    </div>`).join('');
+
         let suggestStr = `R$ ${h.sugestao.toFixed(2).replace('.', ',')}`;
-        let eanHtml = h.ean ? `<span class="history-ean-tag">EAN: ${h.ean}</span>` : '';
+        let eanHtml = h.ean ? `<span class="history-ean-tag">EAN: ${escapar(h.ean)}</span>` : '';
 
         grid.innerHTML += `
                     <div class="history-card">
                         <div class="history-date"><span>${h.data}</span>${eanHtml}</div>
-                        <div class="history-title">${h.item}</div>
+                        <div class="history-title">${escapar(h.item)}</div>
                         <div class="history-top3">${rows}</div>
                         <div class="history-suggested">Sugestão: ${suggestStr}</div>
                     </div>`;
@@ -93,20 +113,39 @@ function renderHistorico() {
 }
 
 // ALGORITMOS NÚCLEO
-function aplicarPrecoPsicologico(precoAlvo) {
-    let inteiro = Math.floor(precoAlvo);
-    let centavos = parseFloat((precoAlvo - inteiro).toFixed(2));
+function escapar(texto) {
+    return String(texto).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
 
-    if (centavos <= 0.50) {
-        return inteiro + 0.49;
-    } else {
-        return inteiro + 0.99;
-    }
+function formatarPreco(valor) {
+    return valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Maior final ,49 ou ,99 estritamente abaixo do preço (em centavos, sem erro de arredondamento)
+function aplicarPrecoPsicologico(preco) {
+    const centavos = Math.round(preco * 100);
+    const base = Math.floor(centavos / 100) * 100;
+    const alvo = [base + 99, base + 49, base - 1].find(c => c > 0 && c < centavos);
+    return (alvo || Math.max(1, centavos - 1)) / 100;
+}
+
+// REGRA DE DECISÃO: o alvo é sempre o final ,49 ou ,99 logo abaixo do 1º em aparições
+const DIFERENCA_PARA_SUBIR = 4; // % abaixo do 1º a partir da qual sugere subir
+
+function decidirPreco(nosso, referencia) {
+    const n = Math.round(nosso * 100);
+    const r = Math.round(referencia * 100);
+    const alvo = aplicarPrecoPsicologico(referencia);
+    const a = Math.round(alvo * 100);
+    if (n >= r) return { acao: 'baixar', texto: `Baixar para R$ ${formatarPreco(alvo)}` };
+    if ((r - n) * 100 >= r * DIFERENCA_PARA_SUBIR && a > n) return { acao: 'subir', texto: `Subir para R$ ${formatarPreco(alvo)}` };
+    return { acao: 'manter', texto: 'Manter' };
 }
 
 function ehNossaRede(nome) {
     if (!nome) return false;
     const normalized = normalizarNome(nome);
+    if (normalized === "GRUPO DPSP") return false; // Drogaria São Paulo é concorrente
     if (normalized === "REDE DE FARMÁCIAS SÃO PAULO") return true;
     const upper = nome.toUpperCase();
     return upper.includes("SÃO PAULO") || upper.includes("SAO PAULO") || upper.includes("FARMAPAULO") || upper.includes("FARMA PAULO");
@@ -123,6 +162,8 @@ function normalizarNome(nome) {
         "RAIA DROGASIL": "RD SAÚDE",
         "DROGARIA SÃO PAULO": "GRUPO DPSP",
         "DROGARIA SAO PAULO": "GRUPO DPSP",
+        "DROGARIAS SÃO PAULO": "GRUPO DPSP",
+        "DROGARIAS SAO PAULO": "GRUPO DPSP",
         "DROGARIAS PACHECO": "GRUPO DPSP",
         "PACHECO": "GRUPO DPSP",
         "DPSP": "GRUPO DPSP",
@@ -219,6 +260,72 @@ function exportarPDF() {
     setTimeout(() => { document.title = tituloOriginal; }, 2000);
 }
 
+// ALVO EDITÁVEL
+let analiseAtual = null;
+
+function lerPreco(texto) {
+    let t = texto.replace(/R\$|\s/g, '');
+    if (t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+    if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
+    const valor = parseFloat(t);
+    return valor > 0 ? valor : null;
+}
+
+// Compara 'nosso' com 'outro': (outro - nosso) / outro
+function comparar(nosso, outro) {
+    const dif = Math.round(outro * 100) - Math.round(nosso * 100);
+    if (dif === 0) return { classe: 'igual', texto: 'mesmo preço' };
+    const pct = Math.abs(dif) / Math.round(outro * 100) * 100;
+    const pctTexto = pct < 0.1 ? 'menos de 0,1%' : pct.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+    return { classe: dif > 0 ? 'barato' : 'caro', texto: `${pctTexto} mais ${dif > 0 ? 'barato' : 'caro'}` };
+}
+
+function atualizarComparacoes() {
+    const alvo = lerPreco(document.getElementById('suggestedPrice').value);
+    const resumo = document.getElementById('targetDiff');
+    document.querySelectorAll('#topCards .rank-diff').forEach((el, i) => {
+        const c = alvo ? comparar(alvo, analiseAtual.top3[i].preco) : { classe: 'igual', texto: '—' };
+        el.className = 'rank-diff ' + c.classe;
+        el.textContent = c.texto;
+    });
+
+    const referencia = analiseAtual.referencia;
+    if (!referencia) {
+        resumo.className = 'target-diff igual';
+        resumo.textContent = 'Sem concorrente para comparar';
+    } else if (!alvo) {
+        resumo.className = 'target-diff caro';
+        resumo.textContent = 'Digite um valor válido';
+    } else {
+        const c = comparar(alvo, referencia.preco);
+        resumo.className = 'target-diff ' + c.classe;
+        resumo.textContent = `${c.texto} ${c.classe === 'igual' ? 'do' : 'que o'} 1º (${referencia.farmacia} R$ ${formatarPreco(referencia.preco)})`;
+    }
+    document.getElementById('resetTarget').style.visibility = referencia && alvo !== analiseAtual.sugerido ? 'visible' : 'hidden';
+    return alvo;
+}
+
+function editarAlvo() {
+    if (!analiseAtual) return;
+    const alvo = atualizarComparacoes();
+    if (!alvo) return;
+    analiseAtual.alvo = alvo;
+    const registro = historicoConsultas.find(h => h.id === analiseAtual.registroId);
+    if (registro) {
+        registro.sugestao = alvo;
+        localStorage.setItem('sppharma_history', JSON.stringify(historicoConsultas));
+    }
+}
+
+function definirAlvo(valor) {
+    document.getElementById('suggestedPrice').value = formatarPreco(valor);
+    editarAlvo();
+}
+
+function restaurarAlvo() {
+    if (analiseAtual && analiseAtual.sugerido) definirAlvo(analiseAtual.sugerido);
+}
+
 function analisar() {
     const texto = document.getElementById('dados').value;
 
@@ -275,7 +382,14 @@ function analisar() {
 
     // Filtrar a nossa própria rede para que o TOP 3 contenha APENAS CONCORRENTES
     const concorrentesGrouped = grouped.filter(item => !ehNossaRede(item.farmacia) && !ehNossaRede(item.original));
-    const top3 = concorrentesGrouped.slice(0, 3);
+
+    // Cada rede ocupa uma posição, com o seu preço mais recorrente
+    const porRede = new Map();
+    concorrentesGrouped.forEach(item => { if (!porRede.has(item.farmacia)) porRede.set(item.farmacia, item); });
+    const top3 = [...porRede.values()].slice(0, 3);
+
+    // A referência é sempre o 1º em aparições (o objetivo não é ser o mais barato)
+    const referencia = top3[0] || null;
 
     const topCards = document.getElementById('topCards');
     topCards.innerHTML = '';
@@ -283,60 +397,106 @@ function analisar() {
     if (top3.length === 0) {
         topCards.innerHTML = '<p style="color:var(--text-muted); grid-column:1/-1; text-align:center; padding:2rem;">Nenhum concorrente direto encontrado nos dados fornecidos.</p>';
     } else {
-        top3.forEach((item, index) => {
-            let isFirst = index === 0;
-            let classe = isFirst ? 'rank-card first' : 'rank-card';
-            let positionText = index === 0 ? '1' : (index === 1 ? '2' : '3');
-            let precoFormatado = item.preco.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
-
-            topCards.innerHTML += `
-                        <div class="${classe}">
-                            <div class="badge">${positionText}</div>
-                            <div class="pharmacy-name">${item.farmacia}</div>
-                            <div class="price"><span style="font-size:1.5rem;font-weight:400;margin-right:0.2rem;">R$</span>${precoFormatado}</div>
-                            <div class="frequency">Constatado ${item.count} vez(es)</div>
-                        </div>`;
-        });
+        topCards.innerHTML = top3.map((item, index) => `
+            <div class="rank-row${index === 0 ? ' first' : ''}">
+                <span class="rank-pos">${index + 1}º</span>
+                <span class="rank-name" title="${escapar(item.farmacia)}">${escapar(item.farmacia)}</span>
+                <span class="rank-price">R$ ${formatarPreco(item.preco)}</span>
+                <span class="rank-count">${item.count}x</span>
+                <span class="rank-diff"></span>
+            </div>`).join('');
     }
 
-    if (top3.length > 0) {
-        let primeiroPreco = top3[0].preco;
-        let precoPsicologico = aplicarPrecoPsicologico(primeiroPreco);
-        document.getElementById('suggestedPrice').innerText = precoPsicologico.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    // Nossos 3 preços mais recorrentes, sem passar pelo corte de extremos
+    const nossosMap = {};
+    entries.filter(e => ehNossaRede(e.farmaciaOriginal)).forEach(e => {
+        if (!nossosMap[e.preco]) nossosMap[e.preco] = { preco: e.preco, count: 0 };
+        nossosMap[e.preco].count++;
+    });
+    const nossos = Object.values(nossosMap).sort((a, b) => b.count - a.count || a.preco - b.preco).slice(0, 3);
 
-        relatorioAtualNome = nomeProdutoCapturado + (eanCapturado ? ` - ${eanCapturado}` : "");
+    document.getElementById('ownRef').textContent = referencia ? `x 1º lugar: ${referencia.farmacia} R$ ${formatarPreco(referencia.preco)}` : '';
+    document.getElementById('ownPrices').innerHTML = nossos.length === 0
+        ? '<div class="rank-empty">Sem registro nosso nesta busca</div>'
+        : nossos.map((n, index) => {
+            const c = referencia ? comparar(n.preco, referencia.preco) : { classe: 'igual', texto: '—' };
+            const d = referencia ? decidirPreco(n.preco, referencia.preco) : null;
+            return `
+            <div class="rank-row own">
+                <span class="rank-pos">★</span>
+                <span class="rank-name">${index + 1}º</span>
+                <span class="rank-price">R$ ${formatarPreco(n.preco)}</span>
+                <span class="rank-count">${n.count}x</span>
+                <span class="rank-diff ${c.classe}">${c.texto}</span>
+                ${d ? `<span class="rank-action ${d.acao}">${d.texto}</span>` : ''}
+            </div>`;
+        }).join('');
 
-        let eanTag = document.getElementById('currentEanTag');
-        if (eanCapturado) {
-            eanTag.innerText = "EAN: " + eanCapturado;
-            eanTag.style.display = "inline-block";
-        } else { eanTag.style.display = "none"; }
+    relatorioAtualNome = nomeProdutoCapturado + (eanCapturado ? ` - ${eanCapturado}` : "");
 
-        let tempoAtual = Date.now();
-        if (historicoConsultas.length === 0 || historicoConsultas[0].item !== nomeProdutoCapturado || (tempoAtual - historicoConsultas[0].id) > 5000) {
-            salvarHistorico(nomeProdutoCapturado, eanCapturado, top3, precoPsicologico);
-        }
+    let eanTag = document.getElementById('currentEanTag');
+    eanTag.innerText = "EAN: " + eanCapturado;
+    eanTag.style.display = eanCapturado ? "inline-block" : "none";
+
+    const campoAlvo = document.getElementById('suggestedPrice');
+    let sugerido = null;
+    let orientacao = 'Sem concorrente para sugerir um preço.';
+    if (referencia) {
+        sugerido = aplicarPrecoPsicologico(referencia.preco);
+        orientacao = Math.round(referencia.preco * 100) > 49 ? 'Final ,49 ou ,99 logo abaixo do 1º lugar.' : 'R$ 0,01 abaixo do 1º lugar.';
+    }
+    document.getElementById('targetAction').textContent = orientacao;
+    analiseAtual = { top3: top3, referencia: referencia, sugerido: sugerido, alvo: sugerido, registroId: null };
+    campoAlvo.disabled = !sugerido;
+
+    if (sugerido) {
+        // Repetir a mesma consulta em menos de 5s substitui o registro em vez de duplicar
+        const ultimo = historicoConsultas[0];
+        if (ultimo && ultimo.item === nomeProdutoCapturado && ultimo.ean === eanCapturado && Date.now() - ultimo.id <= 5000) historicoConsultas.shift();
+        salvarHistorico(nomeProdutoCapturado, eanCapturado, top3, sugerido, nossos);
+        analiseAtual.registroId = historicoConsultas[0].id;
+        definirAlvo(sugerido);
     } else {
-        document.getElementById('suggestedPrice').innerText = "R$ 0,00";
+        campoAlvo.value = '';
+        atualizarComparacoes();
     }
 
+    ignorados = ignorados.filter(ig => !ehNossaRede(ig.original)); // os nossos preços continuam visíveis
     let ignoredMsg = document.getElementById('ignoredMsg');
     if (ignorados.length > 0) {
-        let msg = ignorados.map(ig => `${ig.farmacia} (R$ ${ig.preco.toFixed(2).replace('.', ',')})`).join(', ');
+        let msg = ignorados.map(ig => `${escapar(ig.farmacia)} (R$ ${ig.preco.toFixed(2).replace('.', ',')})`).join(', ');
         ignoredMsg.innerHTML = `<li>Extremos cortados: ${msg}.</li>`;
     } else {
-        ignoredMsg.innerHTML = `<li>Todos os preços lidos foram estatisticamente válidos. Nenhuma anomalia removida.</li>`;
+        ignoredMsg.innerHTML = `<li>Nenhum preço de concorrente removido.</li>`;
     }
-
-    // Desempenho da Nossa Rede (São Paulo / Farma Paulo)
-    let myStatsText = "A nossa rede (Farmácias São Paulo / Farma Paulo) não apareceu nestes resultados (ou seus preços foram considerados extremos e filtrados pela margem de anomalias estatísticas).";
-    let minha = grouped.find(x => ehNossaRede(x.farmacia) || ehNossaRede(x.original));
-    if (minha) {
-        let posIdx = grouped.indexOf(minha) + 1;
-        myStatsText = `A nossa rede (São Paulo / Farma Paulo) ranqueou na <b>posição ${posIdx}</b> da lista geral de preços em volumetria. Preço constatado de <b>R$ ${minha.preco.toFixed(2).replace('.', ',')}</b> (${minha.count} ocorrências no banco).`;
-    }
-    document.getElementById('myPharmacyStats').innerHTML = myStatsText;
 
     document.getElementById('results').style.display = 'block';
     document.getElementById('btnPdf').style.display = 'flex';
+    document.body.classList.add('com-resultado');
+
+    const campo = document.getElementById('dados');
+    if (window.matchMedia('(min-width: 1100px)').matches) {
+        // Texto selecionado: o próximo Ctrl+V substitui o anterior
+        campo.focus({ preventScroll: true });
+        campo.select();
+        campo.scrollTop = 0;
+        window.scrollTo(0, 0);
+    } else {
+        campo.blur();
+        document.getElementById('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 }
+
+// ENTER no campo de dados gera a análise (Shift+Enter continua quebrando linha)
+document.getElementById('dados').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    if (!e.repeat) analisar();
+});
+
+const campoAlvoEl = document.getElementById('suggestedPrice');
+campoAlvoEl.addEventListener('input', editarAlvo);
+campoAlvoEl.addEventListener('focus', () => campoAlvoEl.select());
+campoAlvoEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') campoAlvoEl.blur(); });
+// Ao sair do campo, formata o valor (ou volta ao último válido)
+campoAlvoEl.addEventListener('blur', () => { if (analiseAtual && analiseAtual.alvo) definirAlvo(analiseAtual.alvo); });

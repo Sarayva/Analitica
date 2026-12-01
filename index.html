@@ -7,7 +7,7 @@
     <!-- Fontes Premium: Outfit (Títulos numéricos) e Inter (Texto fluido) -->
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=2.0.0">
     <link rel="icon" type="image/png" href="favicon.png">
 </head>
 <body>
@@ -17,6 +17,7 @@
     <div class="container">
         <!-- Controles Globais -->
         <div class="top-controls no-print">
+            <button type="button" class="btn-theme btn-versao" id="btnVersao" onclick="abrirVersoes()" title="Ver as alterações de cada versão"></button>
             <button class="btn-theme" onclick="fecharHistorico()" id="btnHome" style="display:none; color: var(--accent); border-color: var(--accent);">
                 <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
                 Home / Voltar
@@ -71,27 +72,27 @@
                     <!-- Cards renderizados via JS -->
                 </div>
 
+                <div class="section-title own-title">Nossos Preços <small id="ownRef" class="own-ref"></small></div>
+                <div class="ranking-grid" id="ownPrices"></div>
+
                 <div class="suggestion-card">
                     <div class="suggestion-info">
                         <h2>Alvo Psicológico</h2>
-                        <p>Precificação ajustada com base no 1º lugar: terminações até ,50 são alocadas em ,49; e acima de ,50 são alocadas em ,99 para melhor alinhamento mercadológico.</p>
+                        <p><span id="targetAction"></span> <span class="no-print">Edite para simular.</span></p>
+                        <div id="targetDiff" class="target-diff" aria-live="polite"></div>
                     </div>
-                    <div class="suggestion-price" id="suggestedPrice">
-                        R$ 0,00
+                    <div class="suggestion-edit">
+                        <label class="suggestion-price">
+                            <span>R$</span>
+                            <input type="text" id="suggestedPrice" inputmode="decimal" autocomplete="off" aria-label="Alvo psicológico em reais">
+                        </label>
+                        <button type="button" id="resetTarget" class="reset-target no-print" onclick="restaurarAlvo()">↺ Voltar ao sugerido</button>
                     </div>
                 </div>
 
-                <div class="footer-stats">
-                    <div class="stat-box">
-                        <h4>Desempenho da Nossa Rede</h4>
-                        <p id="myPharmacyStats">Dados de "Farmácias São Paulo" não encontrados no escopo inserido acima.</p>
-                    </div>
-                    <div class="stat-box">
-                        <h4>Filtro de Anomalias</h4>
-                        <ul id="ignoredMsg" style="margin:0;">
-                            <li>Todos os preços são validados estatisticamente. Extremos discrepantes com baixíssima frequência são ocultados.</li>
-                        </ul>
-                    </div>
+                <div class="stat-box">
+                    <h4>Filtro de Anomalias</h4>
+                    <ul id="ignoredMsg"></ul>
                 </div>
 
                 <div style="margin-top: 3rem; text-align: center; color: var(--text-muted); font-size: 0.85rem; display: none;" class="print-only">
@@ -122,6 +123,17 @@
         </div>
     </div>
     
-    <script src="script.js"></script>
+    <dialog id="versionDialog" class="version-dialog no-print" aria-labelledby="versionTitle">
+        <div class="version-body">
+            <div class="version-head">
+                <h2 id="versionTitle">Versões</h2>
+                <button type="button" class="btn-theme" onclick="this.closest('dialog').close()">Fechar</button>
+            </div>
+            <div id="versionList"></div>
+        </div>
+    </dialog>
+
+    <script src="script.js?v=2.0.0"></script>
+    <script src="versoes.js?v=2.0.0"></script>
 </body>
 </html>
